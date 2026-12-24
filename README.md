@@ -1,6 +1,6 @@
 # NovelAI 文生图工作室 (`nai.studio`)
 
-面向 [NeuroBook](https://github.com/notnotype/neuro-book) 的 NovelAI 文生图工作室插件（公开纯净版，不含任何预置密钥、私人画师串或个人角色库）。
+面向 [NeuroBook](https://github.com/notnotype/neuro-book) 的 NovelAI 文生图工作室插件。
 
 - **插件 ID**：`nai.studio`
 - **当前版本**：`0.4.2`
