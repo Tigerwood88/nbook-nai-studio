@@ -1,0 +1,16 @@
+{
+    "manifest": {
+        "displayName": "NovelAI Studio",
+        "description": "Store NovelAI endpoint, API key, artist tags, global negative prompts, and character presets in one place, generate images, and save directly to project illustrations"
+    },
+    "views": {
+        "panel": {
+            "title": "NovelAI Studio"
+        }
+    },
+    "commands": {
+        "open": {
+            "title": "Open NovelAI Studio"
+        }
+    }
+}

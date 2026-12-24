@@ -1,0 +1,16 @@
+{
+    "manifest": {
+        "displayName": "NovelAI 文生图工作室",
+        "description": "统一保存 NovelAI 调用地址、密钥、画师串、全局负面词与角色特征预设，直接生图并写入作品插图目录"
+    },
+    "views": {
+        "panel": {
+            "title": "NovelAI 文生图"
+        }
+    },
+    "commands": {
+        "open": {
+            "title": "打开 NovelAI 文生图面板"
+        }
+    }
+}
