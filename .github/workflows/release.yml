@@ -5,6 +5,12 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已有的版本标签（例如 v0.4.2）"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -13,22 +19,50 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      - name: 确定发布标签
+        id: target
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+              echo "请在 main 分支上运行手动补发" >&2
+              exit 1
+            fi
+            tag="$REQUESTED_TAG"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+              echo "请输入已有的版本标签，例如 v0.4.2" >&2
+              exit 1
+            fi
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          ref: refs/tags/${{ steps.target.outputs.tag }}
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.4"
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - name: 标签要与 package.json 的版本一致
+        env:
+          TAG: ${{ steps.target.outputs.tag }}
         run: |
           version=$(bun -p 'require("./package.json").version')
-          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
-            echo "标签 $GITHUB_REF_NAME 与 package.json 的版本 $version 不一致：先改版本号（package.json 与 definePlugin 一起改）再打标签" >&2
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "标签 $TAG 与 package.json 的版本 $version 不一致：先改版本号（package.json 与 definePlugin 一起改）再打标签" >&2
             exit 1
           fi
       - run: bun run build
       - run: bun run pack
       - name: 传到 Release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -39,3 +73,67 @@ jobs:
             case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
             gh release create "$GITHUB_REF_NAME" release/* --title "$GITHUB_REF_NAME" --generate-notes $prerelease
           fi
+      - name: 手动补发缺失附件（不覆盖）
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          package="release/nai.studio-${TAG#v}.nbook.zip"
+          manifest="release/nbook-plugin.json"
+          if [[ ! -f "$package" || ! -f "$manifest" ]]; then
+            echo "缺少本次构建的插件包或包说明" >&2
+            exit 1
+          fi
+
+          # NeuroBook 按包说明中的文件名、大小及散列校验插件包。
+          # 仅补一个附件时，必须和已发布的另一个附件匹配。
+          verify_pair() {
+            local zip="$1" info="$2" sha size
+            sha=$(sha256sum "$zip" | cut -d ' ' -f1)
+            size=$(stat -c %s "$zip")
+            if ! jq -e --arg file "$(basename "$package")" \
+              --arg version "${TAG#v}" --arg sha "$sha" --argjson size "$size" \
+              '.schema == "nbook.plugin-package/v1" and .id == "nai.studio" and
+               .version == $version and .file == $file and
+               .sha256 == $sha and .size == $size' "$info" >/dev/null; then
+              echo "插件包与包说明不匹配，已中止补发（不覆盖已有附件）" >&2
+              return 1
+            fi
+          }
+
+          verify_pair "$package" "$manifest"
+          if ! assets=$(gh release view "$TAG" --json assets --jq '.assets[].name'); then
+            prerelease=()
+            case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$TAG" "$package" "$manifest" --verify-tag \
+              --title "$TAG" --generate-notes "${prerelease[@]}"
+            exit 0
+          fi
+
+          missing=()
+          for file in "$package" "$manifest"; do
+            if ! grep -Fxq -- "$(basename "$file")" <<< "$assets"; then
+              missing+=("$file")
+            fi
+          done
+          if (( ${#missing[@]} == 0 )); then
+            echo "附件齐全，无需补发"
+            exit 0
+          fi
+          if (( ${#missing[@]} == 1 )); then
+            tmpdir=$(mktemp -d)
+            trap 'rm -rf "$tmpdir"' EXIT
+            if [[ "${missing[0]}" == "$package" ]]; then
+              gh release download "$TAG" --pattern "$(basename "$manifest")" --dir "$tmpdir"
+              verify_pair "$package" "$tmpdir/$(basename "$manifest")"
+            else
+              gh release download "$TAG" --pattern "$(basename "$package")" --dir "$tmpdir"
+              verify_pair "$tmpdir/$(basename "$package")" "$manifest"
+            fi
+          fi
+          # 先上传插件包，再上传包说明，且不使用 --clobber。
+          for file in "${missing[@]}"; do
+            gh release upload "$TAG" "$file"
+          done
